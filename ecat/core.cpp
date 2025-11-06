@@ -8,18 +8,19 @@ ECATMaster::ECATMaster(const char *iface_name) {
 		Log::errstream() << "Couldn't init iface, execute as root";
 	}
 	iothread = std::thread(&ECATMaster::iothread_func, this);
-	queue.push(ECATMaster::Action::ConfigSlaves);
-	queue.push(ECATMaster::Action::ConfigDC);
 }
 
 ECATMaster::~ECATMaster() {
-	auto guard = ContextGuard(&master_context);
+	master_context.mtx.lock();
 	master_context.stop = true;
+	master_context.mtx.unlock();
 	// FIXME: potential segfault
 	ecx_close(&ctx);
+	iothread.detach();
 }
 
-void ECATMaster::scan_bus() {
+void ECATMaster::_scan_bus() {
+	Log::logstream() << "Scanning bus...";
 	if (ecx_config_init(&ctx) <= 0) {
 		Log::errstream() << "Couldn't config any slaves";
 		auto error_str = ecx_elist2string(&ctx);
@@ -30,9 +31,6 @@ void ECATMaster::scan_bus() {
 	if (bsize > static_cast<int>(IOMAP_SIZE)) {
 		Log::errstream() << "IOMap buffer overflown by " << bsize - IOMAP_SIZE << " bytes";
 	}
-	ecx_configdc(&ctx);
-	expected_wkc = (group->outputsWKC * 2) + group->inputsWKC;
-	Log::logstream() << "Expected WKC: " << expected_wkc;
 
 	//slaves.clear();
 	for (int i = 0; i < ctx.slavecount; i++) {
@@ -41,15 +39,20 @@ void ECATMaster::scan_bus() {
 	}
 }
 
-ECATSlave::ECATSlave(ecx_context *_ctx, size_t _index) : index(_index) {
-	ctx = _ctx;	
+void ECATMaster::_config_dc() {
+	ecx_configdc(&ctx);
+	expected_wkc = (group->outputsWKC * 2) + group->inputsWKC;
+	Log::logstream() << "Expected WKC: " << expected_wkc;
 }
 
-void ECATSlave::set_state(ec_state state, unsigned int timeout_us) {
-	if (!fsm_trans_valid(state)) return;
-	ctx->slavelist[index].state = state;
-	ecx_writestate(ctx, index);
-	ecx_statecheck(ctx, index, state, timeout_us);
+void ECATMaster::_update_state() {
+	if (ecx_readstate(&ctx) <= 0) {
+		Log::errstream() << "Could not read state!";
+	}
+}
+
+ECATSlave::ECATSlave(ecx_context *_ctx, size_t _index) : index(_index) {
+	ctx = _ctx;	
 }
 
 bool ECATSlave::fsm_trans_valid(ec_state state) {
@@ -81,16 +84,6 @@ bool ECATSlave::fsm_trans_valid(ec_state state) {
 	return status;
 }
 
-// Inefficient if there are many slaves, but will do for now
-// for the sake of clean architecture.
-ec_state ECATSlave::update_state() {
-	auto err = ecx_readstate(ctx);
-	if (err <= 0) {
-		Log::errstream() << "Couldn't read state or state is invalid";
-	}
-	return static_cast<ec_state>(ctx->slavelist[index].state);
-}
-
 // Returns last RECORDED slave state
 ec_state ECATSlave::get_state() {
 	return static_cast<ec_state>(ctx->slavelist[index].state);
@@ -99,7 +92,7 @@ ec_state ECATSlave::get_state() {
 void ECATMaster::iothread_func() {
 	while (1) {
 		{ // ContextGuard
-			auto guard = ContextGuard(&master_context);
+			WITH_GUARD(&master_context);
 			if (master_context.stop) {
 				break;
 			}
@@ -120,37 +113,15 @@ void ECATMaster::execute_action(ECATMaster::Action action) {
 	auto guard = ContextGuard(&master_context);
 	switch (action) {
 		case ECATMaster::Action::ConfigSlaves: {
-			Log::logstream() << "Scanning bus...";
-			if (ecx_config_init(&ctx) <= 0) {
-				Log::errstream() << "Could not config any slaves";
-			}
-			group = &ctx.grouplist[0];
-			auto bsize = ecx_config_map_group(&ctx, static_cast<void*>(iomap), 0);
-			if (bsize > static_cast<int>(IOMAP_SIZE)) {
-				Log::errstream() << "IOMap buffer overflown by " << bsize - IOMAP_SIZE << " bytes";
-			}
-
-			slaves.clear();
-			for (int i = 0; i < ctx.slavecount; i++) {
-				slaves.emplace_back(std::make_shared<ECATSlave>(&ctx, i));		
-				Log::logstream() << "Detected slave with configaddr=" << ctx.slavelist[i].configadr;
-			}
+			_scan_bus();	
 			break;
 		} // Action::ConfigSlaves
 		case ECATMaster::Action::ConfigDC: {
-			if (ecx_configdc(&ctx) <= 0) {
-				Log::errstream() << "Could not config DC";
-			}
-
-			expected_wkc = (group->outputsWKC * 2) + group->inputsWKC;
-			Log::logstream() << "Expected WKC: " << expected_wkc;
+			_config_dc();	
 			break;
 		} // Action::ConfigDC
 		case ECATMaster::Action::UpdateState: {
-			if (ecx_readstate(&ctx) <= 0) {
-				Log::wrnstream() << "Some slaves are in invalid state";
-				break;
-			}
+			_update_state();	
 			break;
 		} // Action::UpdateState
 		default:
@@ -168,9 +139,16 @@ void ECATSlave::execute_action(ECATSlave::Action action) {
 	auto guard = ContextGuard(&slave_context);
 	switch (action) {
 		case ECATSlave::Action::SetState:
-			set_state(slave_context.state, 20000);
+			_set_state();
 			break;
 		default:
 			break;
 	}
+}
+
+void ECATSlave::_set_state() {
+	WITH_GUARD(&slave_context);
+	ctx->slavelist[index].state = slave_context.state;
+	ecx_writestate(ctx, index);
+	ecx_statecheck(ctx, index, slave_context.state, slave_context.timeout);
 }

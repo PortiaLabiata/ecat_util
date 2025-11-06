@@ -6,7 +6,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(LIB_PATH lib)
-set(SUBMODULES panels common)
+
+set(EXTERNAL_LIBS imgui soem)
+set(INTERNAL_LIBS ecat feedback)
 
 if (MSVC)
 	add_compile_options(/W4 /WX /DEBUG)
@@ -19,17 +21,18 @@ else()
 	)
 endif()
 
-add_executable(main main.cpp window.cpp)
+add_executable(main main.cpp window.cpp side_panel.cpp)
 include_directories(${LIB_PATH}/imgui)
 include_directories(${LIB_PATH}/imgui/backends)
 include_directories(${LIB_PATH}/SOEM/include)
 
-add_subdirectory(${LIB_PATH}/SOEM)
-add_subdirectory(${LIB_PATH}/imgui)
+foreach (item ${EXTERNAL_LIBS})
+	add_subdirectory(${LIB_PATH}/${item})
+endforeach()
 
-add_subdirectory(ecat)
-add_subdirectory(panels)
-add_subdirectory(feedback)
+foreach (item ${INTERNAL_LIBS})
+	add_subdirectory(${item})	
+endforeach()
 
 target_include_directories(ecat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(main PUBLIC ecat soem ImGui panels feedback)
+target_link_libraries(main PUBLIC ${INTERNAL_LIBS} ${EXTERNAL_LIBS})

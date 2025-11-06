@@ -34,25 +34,24 @@ struct ActionQueue {
 	}
 };
 
-struct ContextPhony {
+struct ContextAbstract {
 	std::mutex mtx;
 };
 
 struct ContextGuard {
-	ContextGuard(ContextPhony *_ctx) : ctx(_ctx) {
+	ContextGuard(ContextAbstract *_ctx) : ctx(_ctx) {
 		_ctx->mtx.lock();	
 	}
 	~ContextGuard() {
 		ctx->mtx.unlock();
 	}
 private:
-	ContextPhony *ctx;
+	ContextAbstract *ctx;
 };
-
+#define WITH_GUARD(__CTX__) auto guard = ContextGuard(__CTX__)
 
 class ECATSlave {
 	friend class ECATMaster;
-	friend class ECATSlaveDummy;
 public:
 	ECATSlave(ecx_context *ctx, size_t index);
 	~ECATSlave() = default;
@@ -61,27 +60,35 @@ public:
 		return ctx->slavelist[index];
 	}
 
-	void set_state(ec_state state, unsigned int timeout_ms);
-	ec_state update_state();
+	void set_state(ec_state state, unsigned int timeout_ms) {
+		WITH_GUARD(&slave_context);
+		slave_context.state = state;	
+		slave_context.timeout = timeout_ms;
+		queue.push(Action::SetState);
+	}
+
 	ec_state get_state();
-	bool link_up() { return !ctx->slavelist[index].islost; }; 
+	bool link_up() { return !get_slaveinfo().islost; }; 
 
 private:
-	void fill_from_ecx(const ec_slavet &slave);
-	bool fsm_trans_valid(ec_state new_state);
-	void exhaust_queue();
+	void _set_state();
 
 	enum class Action {
 		SetState,
 	};
 
-	struct Context : public ContextPhony {
+	struct Context : public ContextAbstract {
 		ec_state state;
+		unsigned int timeout;
 	};
 
 	Context slave_context;
 	ActionQueue<Action> queue;
 	void execute_action(Action action);
+	void exhaust_queue();
+
+	bool fsm_trans_valid(ec_state new_state);
+
 
 	// I hate it, but should work, since ctx is not supposed to be null
 	// until the execution stops
@@ -90,29 +97,15 @@ private:
 };
 using ECATSlavePtr = std::shared_ptr<ECATSlave>;
 
-class ECATSlaveDummy : public ECATSlave {
-public:
-	ECATSlaveDummy() : ECATSlave(nullptr, 0) {
-		ctx = &mock_ctx;
-		mock_ctx.slavelist[0].eep_man = 42;
-	}
-
-	~ECATSlaveDummy() = default;
-
-	const ec_slavet &get_slaveinfo() const {
-		return mock_ctx.slavelist[0];	
-	}
-private:
-	ecx_context mock_ctx;
-};
-using ECATSlaveDummyPtr = std::shared_ptr<ECATSlaveDummy>;
-
 class ECATMaster {
 public:
 	ECATMaster(const char *iface_name);
 	~ECATMaster();
 
-	void scan_bus();
+	void scan_bus() { queue.push(Action::ConfigSlaves); }
+	void update_state() { queue.push(Action::UpdateState); }
+	void config_dc() { queue.push(Action::ConfigDC); }
+
 	const std::vector<ECATSlavePtr>& get_slaves() const {
 		return slaves;
 	}
@@ -120,6 +113,10 @@ public:
 	int get_expected_wc() const { return expected_wkc; }
 
 private:
+	void _scan_bus();
+	void _update_state();
+	void _config_dc();
+
 	enum class Action {
 		ConfigSlaves,
 		UpdateState,
@@ -129,7 +126,7 @@ private:
 	void execute_action(Action action);
 
 	// Stub
-	struct Context : public ContextPhony {
+	struct Context : public ContextAbstract {
 		bool stop = false;
 	};
 
