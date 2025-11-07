@@ -1,4 +1,5 @@
 #include <chrono>
+#include <iostream>
 #include "logger.hpp"
 
 Logger logger; // Singleton

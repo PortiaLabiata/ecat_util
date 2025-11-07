@@ -1,1 +1,1 @@
-add_library(feedback OBJECT logger.cpp)
+add_library(feedback OBJECT logger.cpp param.cpp)

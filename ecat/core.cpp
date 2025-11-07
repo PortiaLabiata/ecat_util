@@ -3,6 +3,8 @@
 #include "core.hpp"
 #include "ecat/util.hpp"
 
+std::shared_ptr<ECATSlave> slave_dummy = std::make_shared<ECATSlaveDummy>();
+
 ECATMaster::ECATMaster(const char *iface_name) {
 	if (ecx_init(&ctx, iface_name) <= 0) {
 		Log::errstream() << "Couldn't init iface, execute as root";

@@ -6,15 +6,31 @@
 #include <imgui.h>
 #include <soem/soem.h>
 #include <ecat/view.hpp>
+#include "console.hpp"
+#include <feedback/param.hpp>
 
 class MasterViewList : public MasterView {
 public:
-	void render();		
+	void render();	
 };
 
 class SlaveViewRegisters : public SlaveView {
 public:
+	SlaveViewRegisters() : SlaveView() {
+		set_object(slave_dummy);
+	}
 	void render();
+};
+
+class SlaveViewState : public SlaveView {
+public:
+	SlaveViewState() : SlaveView() {
+		set_object(slave_dummy);
+	}
+	void render();
+private:
+	ParamInt timeout{"Timeout", 20000};
+	ec_state render_fsm_controls();
 };
 
 class IfaceList {
@@ -49,7 +65,9 @@ private:
 
 	std::unique_ptr<MasterViewList> master_view;
 	std::shared_ptr<SlaveViewRegisters> slave_view_regs;
+	std::shared_ptr<SlaveViewState> slave_view_state;
 	IfaceList iface_list;	
+	Console console;
 
 	std::shared_ptr<ECATMaster> ecat_master = nullptr;
 };

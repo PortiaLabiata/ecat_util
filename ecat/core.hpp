@@ -97,6 +97,13 @@ private:
 };
 using ECATSlavePtr = std::shared_ptr<ECATSlave>;
 
+class ECATSlaveDummy : public ECATSlave {
+public:
+	ECATSlaveDummy() : ECATSlave(&mock_ctx, 0) {}
+private:
+	ecx_context mock_ctx;
+};
+
 class ECATMaster {
 public:
 	ECATMaster(const char *iface_name);
@@ -148,3 +155,5 @@ using ECATMasterPtr = std::shared_ptr<ECATMaster>;
 struct BusReadError {
 	const char *circumstances;
 };
+
+extern std::shared_ptr<ECATSlave> slave_dummy;

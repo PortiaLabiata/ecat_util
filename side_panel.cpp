@@ -1,5 +1,9 @@
 #include <feedback/logger.hpp>
 #include "side_panel.hpp"
+#include "ecat/util.hpp"
+
+#define TABLE_ENTRY(__NAME__, __FMT__, __VAL__) ImGui::TableNextColumn(); ImGui::Text(__NAME__); ImGui::TableNextColumn(); ImGui::Text(__FMT__, __VAL__)
+#define TABLE_SEPARATOR() ImGui::TableNextColumn(); ImGui::Separator(); ImGui::TableNextColumn(); ImGui::Separator();
 
 void IfaceList::scan() {
 	adapters.clear();
@@ -16,6 +20,7 @@ void IfaceList::scan() {
 SidePanel::SidePanel() {
 	master_view = std::make_unique<MasterViewList>();
 	slave_view_regs = SlaveView::construct<SlaveViewRegisters>();
+	slave_view_state = SlaveView::construct<SlaveViewState>();
 	iface_list.scan();
 }
 
@@ -65,7 +70,7 @@ void SidePanel::render_main_menu() {
 				}
 				ImGui::EndMenu();
 			}
-			ImGui::MenuItem("Exit");
+			if (ImGui::MenuItem("Exit")) std::exit(0);
 			ImGui::EndMenu();
 		}
 		ImGui::EndMainMenuBar();
@@ -91,8 +96,62 @@ void SlaveViewRegisters::render() {
 	if (obj.expired()) return;
 	const auto& slave_info = obj.lock()->get_slaveinfo();
 	ImGui::BeginTable("Slave registers", 2);
-	ImGui::TableNextColumn(); ImGui::Text("Configured address");
-	ImGui::TableNextColumn(); ImGui::Text("0x%x", slave_info.configadr);
+	TABLE_ENTRY("Configured address", "0x%x", slave_info.configadr);
+	TABLE_ENTRY("Name", "%s", slave_info.name);
+	TABLE_ENTRY("Manufac. ID", "0x%x", slave_info.eep_man);
+	TABLE_ENTRY("Rev. ID", "0x%x", slave_info.eep_rev);
+	TABLE_ENTRY("SN", "0x%x", slave_info.eep_ser);
+	TABLE_ENTRY("DType", "0x%x", slave_info.Dtype);
+	TABLE_ENTRY("Active ports", "%d", slave_info.activeports);
+	TABLE_ENTRY("Consumed ports", "%d", slave_info.consumedports);
+	TABLE_ENTRY("Has DC", "%s", slave_info.hasdc ? "YES" : "NO");
+	TABLE_ENTRY("FMMU0 func.", "%s", EC::fmmu_to_str(slave_info.FMMU0func));
+	TABLE_ENTRY("FMMU1 func.", "%s", EC::fmmu_to_str(slave_info.FMMU1func));
+	TABLE_ENTRY("FMMU2 func.", "%s", EC::fmmu_to_str(slave_info.FMMU2func));
+	TABLE_ENTRY("FMMU3 func.", "%s", EC::fmmu_to_str(slave_info.FMMU3func));
+	TABLE_ENTRY("MbX protocols", "%s", EC::mb_to_str(slave_info.mbx_proto).c_str());
+	TABLE_ENTRY("CoE details", "0x%x", slave_info.CoEdetails);
+	TABLE_ENTRY("SoE details", "0x%x", slave_info.SoEdetails);
+	TABLE_ENTRY("EoE details", "0x%x", slave_info.EoEdetails);
+	TABLE_ENTRY("FoE details", "0x%x", slave_info.FoEdetails);
+	ImGui::EndTable();
+}
+
+ec_state SlaveViewState::render_fsm_controls() {
+	ImVec2 button_size = {ImGui::GetFontSize() * 5, ImGui::GetFontSize() * 3};
+	static ec_state requested_state = EC_STATE_NONE;
+	if (ImGui::Button("Init", button_size)) 	requested_state = EC_STATE_INIT;
+	ImGui::SameLine(); 
+	if (ImGui::Button("PreOp", button_size)) 	requested_state = EC_STATE_PRE_OP;
+	if (ImGui::Button("SafeOp", button_size)) 	requested_state = EC_STATE_SAFE_OP;
+	ImGui::SameLine(); 
+	if (ImGui::Button("Op", button_size)) 		requested_state = EC_STATE_OPERATIONAL;
+	if (ImGui::Button("Boot", button_size)) 	requested_state = EC_STATE_BOOT;
+	return requested_state;
+}
+
+void SlaveViewState::render() {
+	const auto& slave_info = obj.lock()->get_slaveinfo();
+
+	static int timeout = 20000;
+	ImGui::InputInt("Timeout, ms", &timeout);
+
+	ImGui::BeginGroup();
+	auto requested_state = render_fsm_controls();
+	static ec_state prev_req_state = EC_STATE_NONE;
+
+	if (requested_state != prev_req_state) {
+		obj.lock()->set_state(requested_state, timeout);
+		prev_req_state = requested_state;
+	}
+	ImGui::EndGroup();
+	
+	ImGui::SameLine();
+	ImGui::BeginTable("FSM state", 2);
+	TABLE_ENTRY("Link state", "%s", obj.lock()->link_up() ? "UP" : "DOWN");
+	TABLE_ENTRY("AL status", "%s", ec_ALstatuscode2string(slave_info.ALstatuscode));
+	TABLE_ENTRY("Curr. state", "%s", EC::ec_state_to_str(static_cast<ec_state>(slave_info.state)));
+	TABLE_ENTRY("Req. state", "%s", EC::ec_state_to_str(requested_state));
 	ImGui::EndTable();
 }
 
@@ -101,7 +160,12 @@ void SidePanel::render() {
 
 	render_main_menu();
 	master_view->render();
+	ImGui::Separator();
 	slave_view_regs->render();
+	ImGui::Separator();
+	slave_view_state->render();
+	ImGui::Separator();
+	console.render();
 
 	ImGui::End();
 }
