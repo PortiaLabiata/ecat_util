@@ -2,7 +2,6 @@
 #include <chrono>
 #include <list> // We need to append entries fast, but during rendering we will traverse them all anyawy
 #include <sstream>
-#include <iostream>
 
 struct LogSingletonError {};
 

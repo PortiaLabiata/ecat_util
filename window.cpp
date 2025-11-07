@@ -15,7 +15,8 @@ Window::Window(ImVec2 dims, const char *title) {
 	ImGui::CreateContext();
 	ImGui_ImplGlfw_InitForOpenGL(window, true);
 	ImGui_ImplOpenGL3_Init("#version 130");
-	state = State::welcome;
+
+	side_panel = std::make_unique<SidePanel>();
 }
 
 Window::~Window() {
@@ -33,7 +34,8 @@ void Window::loop() {
 	ImGui::NewFrame();
 	glfwPollEvents();
 
-	render_panels();	
+	side_panel->render();
+	ParamManager::get_singleton()->render();
 
 	ImGui::Render();
 	int display_w, display_h;
@@ -44,34 +46,4 @@ void Window::loop() {
 	ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     	
 	glfwSwapBuffers(window);
-}
-
-void Window::render_panels() {
-	switch (state) {
-		case State::welcome:
-			welcome_screen->render();
-			if (welcome_screen->is_done()) {
-				create_panels();
-				state = State::main;
-				welcome_screen.reset();
-			}
-			break;
-		case State::main:
-		default:
-			for (const auto &panel : panels) {
-				panel->render();
-			}
-			break;
-	}
-}
-
-void Window::create_panels() {
-	const char *adapter_name = welcome_screen->get_selected_iface();
-	Log::logstream() << "Selected iface " << adapter_name;
-	master = std::make_shared<ECATMaster>(adapter_name);
-	console = std::make_unique<PanelConsole>(ImVec2{600, 600});
-	slaves = std::make_unique<PanelSlaves>(ImVec2{600, 600}, master);
-
-	add_panel(console);
-	add_panel(slaves);
 }
