@@ -81,8 +81,12 @@ void SidePanel::render_main_menu() {
 				}
 				ImGui::EndMenu();
 			}
-			if (ImGui::MenuItem("Parameters")) param_manager->set_render_flag(true);
+			if (ImGui::MenuItem("Parameters")) param_manager->render_flag = true;
 			if (ImGui::MenuItem("Exit")) std::exit(0);
+			ImGui::EndMenu();
+		}
+		if (ImGui::BeginMenu("View")) {
+			if (ImGui::MenuItem("CoE")) coe_panel.render_flag = true;
 			ImGui::EndMenu();
 		}
 		ImGui::EndMainMenuBar();
@@ -95,7 +99,7 @@ void SidePanel::render_main_menu() {
 		}
 		ecat_master = std::make_shared<ECATMaster>(pair.first.c_str());	
 		master_view->set_object(ecat_master);
-		ecat_master->scan_bus();
+		if (autoscan.get()) ecat_master->scan_bus();
 		pair.second = false;
 	}
 }
@@ -139,15 +143,22 @@ ec_state SlaveViewState::render_fsm_controls() {
 }
 
 void SlaveViewState::render() {
-	const auto& slave_info = obj.lock()->get_slaveinfo();
+	const auto slave = obj.lock();
+	const auto& slave_info = slave->get_slaveinfo();
+	ImVec2 button_size = ImVec2{ImGui::GetFontSize() * 5, ImGui::GetFontSize() * 3};
 
 	ImGui::BeginGroup();
 	auto requested_state = render_fsm_controls();
 	static ec_state prev_req_state = EC_STATE_NONE;
 
 	if (requested_state != prev_req_state) {
-		obj.lock()->set_state(requested_state, timeout.get());
+		slave->set_state(requested_state, fsm_timeout.get());
 		prev_req_state = requested_state;
+	}
+
+	ImGui::SameLine();
+	if (ImGui::Button("Reinit", button_size)) {
+		slave->reinit();
 	}
 	ImGui::EndGroup();
 	
@@ -178,4 +189,6 @@ void SidePanel::render() {
 	console.render();
 
 	ImGui::End();
+
+	coe_panel.render();
 }

@@ -1,5 +1,7 @@
+#include <chrono>
 #include <feedback/logger.hpp>
 #include <cstring>
+#include <iostream>
 #include "core.hpp"
 #include "ecat/util.hpp"
 
@@ -10,6 +12,7 @@ ECATMaster::ECATMaster(const char *iface_name) {
 		Log::errstream() << "Couldn't init iface, execute as root";
 	}
 	iothread = std::thread(&ECATMaster::iothread_func, this);
+	//process_thread = std::thread(&ECATMaster::process_loop, this);
 }
 
 ECATMaster::~ECATMaster() {
@@ -19,6 +22,7 @@ ECATMaster::~ECATMaster() {
 	// FIXME: potential segfault
 	ecx_close(&ctx);
 	iothread.detach();
+	process_thread.detach();
 }
 
 void ECATMaster::_scan_bus() {
@@ -106,6 +110,31 @@ void ECATMaster::iothread_func() {
 	}
 }
 
+void ECATMaster::process_loop() {
+	while (1) {
+		/*
+		static auto prev_time = std::chrono::high_resolution_clock::now();
+		auto now_time = std::chrono::high_resolution_clock::now();
+
+		if (now_time - prev_time >= std::chrono::microseconds(cycle_time.get())) {
+		prev_time = now_time;
+		*/
+		std::this_thread::sleep_for(std::chrono::microseconds(cycle_time.get()));
+		std::cout << "Tick!" << std::endl;
+
+		auto wkc = ecx_receive_processdata(&ctx, rx_timeout.get());
+		if (expected_wkc & (wkc != expected_wkc)) {
+		// One of slaves not responding or new slaves connected
+			slaves_lost++;
+		} else {
+			slaves_lost = 0;
+		}
+
+		ecx_mbxhandler(&ctx, 0, 4);
+		ecx_send_processdata(&ctx);
+	}
+}
+
 void ECATMaster::execute_action(ECATMaster::Action action) {
 	auto guard = ContextGuard(&master_context);
 	switch (action) {
@@ -138,6 +167,9 @@ void ECATSlave::execute_action(ECATSlave::Action action) {
 		case ECATSlave::Action::SetState:
 			_set_state();
 			break;
+		case ECATSlave::Action::DownloadOD:
+			_download_od();
+			break;
 		default:
 			break;
 	}
@@ -148,4 +180,8 @@ void ECATSlave::_set_state() {
 	ctx->slavelist[index].state = slave_context.state;
 	ecx_writestate(ctx, index);
 	ecx_statecheck(ctx, index, slave_context.state, slave_context.timeout);
+}
+
+void ECATSlave::_download_od() {
+	ecx_readODlist(ctx, index, &od);
 }

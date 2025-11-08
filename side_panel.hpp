@@ -6,8 +6,10 @@
 #include <imgui.h>
 #include <soem/soem.h>
 #include <ecat/view.hpp>
-#include "console.hpp"
 #include <feedback/param.hpp>
+
+#include "console.hpp"
+#include "coe_panel.hpp"
 
 class MasterViewList : public MasterView {
 public:
@@ -29,7 +31,7 @@ public:
 	}
 	void render();
 private:
-	inline static ParamInt timeout{"Timeout", 20000};
+	inline static ParamInt fsm_timeout{"State trans timeout", 20000};
 	ec_state render_fsm_controls();
 };
 
@@ -60,6 +62,8 @@ public:
 
 	void render();
 private:
+	ParamBool autoscan{"Scan on connect", true};
+
 	void render_main_menu();
 	void render_log();
 
@@ -71,4 +75,5 @@ private:
 
 	IfaceList iface_list;	
 	Console console;
+	CoEPanel coe_panel;
 };

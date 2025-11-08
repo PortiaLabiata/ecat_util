@@ -9,7 +9,6 @@ int main(int argc, char **argv) {
 
 	Log::logstream() << "Starting application";
 	auto window = std::make_unique<Window>(ImVec2{600, 600}, "EtherCAT Utility");
-	AbstractParam::dump();
 
 	while (!window->should_exit()) {
 		window->loop();

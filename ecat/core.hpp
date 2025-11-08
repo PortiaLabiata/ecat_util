@@ -75,17 +75,24 @@ public:
 		slave_context.timeout = timeout_ms;
 		queue.push(Action::SetState);
 	}
+	void download_od() { queue.push(Action::DownloadOD); }
+	void reinit() { queue.push(Action::Reinit); }
 
 	ec_state get_state();
 	bool link_up() { return !get_slaveinfo().islost; }; 
 
 private:
 	inline static ParamBool allow_inv_trans{"Allow invalid transitions", false};
+	inline static ParamInt reinit_timeout{"Reinit timeout", 500};
 
 	void _set_state();
+	void _download_od();
+	void _reinit() { ecx_reconfig_slave(ctx, index, reinit_timeout.get()); }
 
 	enum class Action {
 		SetState,
+		DownloadOD,
+		Reinit
 	};
 
 	struct Context : public ContextAbstract {
@@ -105,6 +112,7 @@ private:
 	// until the execution stops
 	ecx_context *ctx;
 	const size_t index;
+	ec_ODlistt od;
 };
 using ECATSlavePtr = std::shared_ptr<ECATSlave>;
 
@@ -131,6 +139,9 @@ public:
 	int get_expected_wc() const { return expected_wkc; }
 
 private:
+	ParamInt cycle_time{"Cyclic task period, ns", 1000000};
+	ParamInt rx_timeout{"RX processdata timeout", 1000};
+
 	void _scan_bus();
 	void _update_state();
 	void _config_dc();
@@ -150,7 +161,10 @@ private:
 
 	static const size_t IOMAP_SIZE = 4096;
 	void iothread_func();
+	void process_loop();
+
 	std::thread iothread;
+	std::thread process_thread;
 	Context master_context;
 	ActionQueue<Action> queue;
 
@@ -160,6 +174,7 @@ private:
 	ec_groupt *group;
 	uint8 iomap[IOMAP_SIZE];
 	int expected_wkc;
+	int slaves_lost;
 };
 using ECATMasterPtr = std::shared_ptr<ECATMaster>;
 

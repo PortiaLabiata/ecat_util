@@ -21,7 +21,7 @@ else()
 	)
 endif()
 
-add_executable(main main.cpp window.cpp side_panel.cpp console.cpp)
+add_executable(main main.cpp window.cpp side_panel.cpp console.cpp coe_panel.cpp)
 include_directories(${LIB_PATH}/imgui)
 include_directories(${LIB_PATH}/imgui/backends)
 include_directories(${LIB_PATH}/SOEM/include)

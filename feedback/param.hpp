@@ -1,6 +1,9 @@
 #pragma once
-#include <string>
 #include <list>
+#include <mutex>
+#include <imgui.h>
+
+#define STR_BUFFER_SIZE 1024
 
 class AbstractParam {
 protected:
@@ -9,7 +12,7 @@ protected:
 	}
 
 public:
-	AbstractParam(const std::string& _name) : name(_name) {
+	AbstractParam(const char *_name) : name(_name) {
 		instances.push_back(this);
 	}
 
@@ -23,54 +26,52 @@ public:
 		String,
 	};
 
-	static void dump();	
 	void render();
-	void set_render_flag(bool _val) { render_flag = _val; }
+	bool render_flag;
 
 protected:
 	virtual void _set(void *_value) = 0;
 	virtual const void *_get() const = 0;
 	virtual Type _type() const = 0;
 
-	void render_bool();
-	void render_int();
-	void render_float();
-	void render_string();
-
-	bool as_bool() {
-		return *reinterpret_cast<const bool*>(_get());
-	}
-
-	int as_int() {
-		return *reinterpret_cast<const int*>(_get());
-	}
-
-	float as_float() {
-		return *reinterpret_cast<const float*>(_get());
-	}
-
-	const std::string& as_string() {
-		return *reinterpret_cast<const std::string*>(_get());
-	}
-
-	const std::string name;
+	const char *name;
 	inline static std::list<AbstractParam*> instances;
-	bool render_flag;
 };
 
 template <typename T, AbstractParam::Type type>
 class Param : public AbstractParam {
 public:
-	Param(const std::string& _name, T _default) : AbstractParam(_name), value(_default) {}
+	Param(const char *_name, T _default) : AbstractParam(_name), value(_default), input(_default) {}
 
-	void set(T& _value) {
+	void set(T _value) {
+		std::lock_guard<std::mutex> lock(mtx);
 		value = _value;
 	}
 
 	const T& get() const {
+		std::lock_guard<std::mutex> lock(mtx);
 		return value;
 	}
+
+	void render() {
+		if (reset_needed) {
+			input_reset();
+			reset_needed = false;
+		}
+
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(name);
+		ImGui::TableNextColumn();
+		_render();
+		ImGui::TableNextColumn();
+		
+		if (ImGui::Button("Apply")) {
+			set(input);
+		}
+	}
+
 private:
+	void _render();
 	void _set(void *_value) override {
 		value = *reinterpret_cast<T*>(_value);
 	}
@@ -83,7 +84,13 @@ private:
 		return type;
 	}
 
+	void input_reset() { input = value; }
+
 	T value;
+	T input;
+
+	bool reset_needed = true;;
+	mutable std::mutex mtx;
 };
 
 struct ParamSingletonError {};
@@ -111,4 +118,4 @@ private:
 using ParamBool 	= Param<bool, AbstractParam::Type::Bool>;
 using ParamInt 		= Param<int, AbstractParam::Type::Int>;
 using ParamFloat 	= Param<float, AbstractParam::Type::Float>;
-using ParamString 	= Param<std::string, AbstractParam::Type::String>;
+using ParamString 	= Param<char[STR_BUFFER_SIZE], AbstractParam::Type::String>;
