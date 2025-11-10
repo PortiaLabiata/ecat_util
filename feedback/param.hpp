@@ -33,6 +33,7 @@ protected:
 	virtual void _set(void *_value) = 0;
 	virtual const void *_get() const = 0;
 	virtual Type _type() const = 0;
+	virtual void input_enter() = 0;
 
 	const char *name;
 	inline static std::list<AbstractParam*> instances;
@@ -64,10 +65,6 @@ public:
 		ImGui::TableNextColumn();
 		_render();
 		ImGui::TableNextColumn();
-		
-		if (ImGui::Button("Apply")) {
-			set(input);
-		}
 	}
 
 private:
@@ -85,6 +82,8 @@ private:
 	}
 
 	void input_reset() { input = value; }
+	// Duct tape, but will do
+	void input_enter() override { set(input); }
 
 	T value;
 	T input;
@@ -113,6 +112,7 @@ private:
 	void _set(void *_val) override { (void)_val; }
 	const void *_get() const override { return nullptr; } 
 	AbstractParam::Type _type() const override { return Type::None; } 
+	void input_enter() override {}
 };
 
 using ParamBool 	= Param<bool, AbstractParam::Type::Bool>;

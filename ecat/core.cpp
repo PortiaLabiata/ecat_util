@@ -1,28 +1,34 @@
 #include <chrono>
 #include <feedback/logger.hpp>
 #include <cstring>
-#include <iostream>
+#include <mutex>
+#include <thread>
 #include "core.hpp"
-#include "ecat/util.hpp"
 
 std::shared_ptr<ECATSlave> slave_dummy = std::make_shared<ECATSlaveDummy>();
 
 ECATMaster::ECATMaster(const char *iface_name) {
 	if (ecx_init(&ctx, iface_name) <= 0) {
 		Log::errstream() << "Couldn't init iface, execute as root";
+		return;
 	}
 	iothread = std::thread(&ECATMaster::iothread_func, this);
+	slave_iothread = std::thread(&ECATMaster::iothread_slave_func, this);
 	//process_thread = std::thread(&ECATMaster::process_loop, this);
 }
 
 ECATMaster::~ECATMaster() {
-	master_context.mtx.lock();
+	std::lock_guard<std::mutex> lock(master_context.mtx);
 	master_context.stop = true;
-	master_context.mtx.unlock();
-	// FIXME: potential segfault
+
+	if (iothread.joinable()) {
+		iothread.join();
+	}
+	if (slave_iothread.joinable()) {
+		slave_iothread.join();	
+	}
 	ecx_close(&ctx);
-	iothread.detach();
-	process_thread.detach();
+	//process_thread.detach();
 }
 
 void ECATMaster::_scan_bus() {
@@ -91,18 +97,22 @@ ec_state ECATSlave::get_state() {
 }
 
 void ECATMaster::iothread_func() {
-	while (1) {
-		{ // ContextGuard
-			WITH_GUARD(&master_context);
-			if (master_context.stop) {
-				break;
-			}
-		} // ContextGuard
+	while (!master_context.stop) {
+		std::unique_lock<std::mutex> locker(queue.mtx);
+		is_inited = true; // Horrible and fragile
+		queue.queue_evt.wait(locker);
 
 		while (queue.size() > 0) {
 			auto action = queue.pop();
 			execute_action(action);
 		}
+	}
+}
+
+void ECATMaster::iothread_slave_func() {
+	while (!master_context.stop) {
+		std::unique_lock<std::mutex> locker(queue.mtx);
+		ActionQueue<ECATSlave>::any_queue_evt.wait(locker); // FIXME: possibly add inited flag
 
 		for (const auto& slave : slaves) {
 			slave->exhaust_queue();	
@@ -112,31 +122,29 @@ void ECATMaster::iothread_func() {
 
 void ECATMaster::process_loop() {
 	while (1) {
-		/*
 		static auto prev_time = std::chrono::high_resolution_clock::now();
 		auto now_time = std::chrono::high_resolution_clock::now();
 
-		if (now_time - prev_time >= std::chrono::microseconds(cycle_time.get())) {
-		prev_time = now_time;
-		*/
-		std::this_thread::sleep_for(std::chrono::microseconds(cycle_time.get()));
-		std::cout << "Tick!" << std::endl;
-
-		auto wkc = ecx_receive_processdata(&ctx, rx_timeout.get());
-		if (expected_wkc & (wkc != expected_wkc)) {
-		// One of slaves not responding or new slaves connected
-			slaves_lost++;
+		if (!(now_time - prev_time >= std::chrono::nanoseconds(cycle_time.get()))) {
+			std::this_thread::yield();
 		} else {
-			slaves_lost = 0;
-		}
+			prev_time = now_time;
 
-		ecx_mbxhandler(&ctx, 0, 4);
-		ecx_send_processdata(&ctx);
+			auto wkc = ecx_receive_processdata(&ctx, rx_timeout.get());
+			if (expected_wkc & (wkc != expected_wkc)) {
+			// One of slaves not responding or new slaves connected
+				slaves_lost++;
+			} else {
+				slaves_lost = 0;
+			}
+
+			ecx_mbxhandler(&ctx, 0, 4);
+			ecx_send_processdata(&ctx);
+		}
 	}
 }
 
 void ECATMaster::execute_action(ECATMaster::Action action) {
-	auto guard = ContextGuard(&master_context);
 	switch (action) {
 		case ECATMaster::Action::ConfigSlaves: {
 			_scan_bus();	
@@ -162,7 +170,6 @@ void ECATSlave::exhaust_queue() {
 }
 
 void ECATSlave::execute_action(ECATSlave::Action action) {
-	auto guard = ContextGuard(&slave_context);
 	switch (action) {
 		case ECATSlave::Action::SetState:
 			_set_state();
@@ -176,12 +183,30 @@ void ECATSlave::execute_action(ECATSlave::Action action) {
 }
 
 void ECATSlave::_set_state() {
-	WITH_GUARD(&slave_context);
+	std::lock_guard<std::mutex> lock(slave_context.mtx);
+
 	ctx->slavelist[index].state = slave_context.state;
 	ecx_writestate(ctx, index);
 	ecx_statecheck(ctx, index, slave_context.state, slave_context.timeout);
 }
 
+// TODO: DRY!!!!!!!!!
 void ECATSlave::_download_od() {
-	ecx_readODlist(ctx, index, &od);
+	if (!ecx_readODlist(ctx, index, &od)) {
+		Log::wrnstream() << "CoE OD not found for " << ctx->slavelist[index].configadr;
+		return;
+	}
+	Log::logstream() << "CoE OD found for " << ctx->slavelist[index].configadr;
+	for (size_t i = 0; i < od.Entries; i++) {
+		ecx_readODdescription(ctx, i, &od);
+	}
+}
+
+template<>
+void ActionQueue<ECATSlave::Action>::push(ECATSlave::Action action) {
+	{
+		std::unique_lock<std::mutex> lock(mtx);
+		queue.push(action);
+	}
+	any_queue_evt.notify_all();
 }

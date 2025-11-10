@@ -1,6 +1,7 @@
 #pragma once
 #include "ecat/util.hpp"
 #include "feedback/logger.hpp"
+#include <condition_variable>
 #include <memory>
 #include <queue>
 #include <thread>
@@ -11,48 +12,38 @@
 
 #include <feedback/param.hpp>
 
+#define IOMAP_SIZE 4096
+
 template <typename T>
 struct ActionQueue {
 	std::mutex mtx;
 	std::queue<T> queue;
 
 	void push(T action) {
-		mtx.lock();
-		queue.push(action);
-		mtx.unlock();
+		{
+			std::unique_lock<std::mutex> lock(mtx);
+			queue.push(action);
+		}
+		queue_evt.notify_all();
 	}
 
 	T pop() {
-		mtx.lock();
 		auto temp = queue.front();
 		queue.pop();
-		mtx.unlock();
 		return temp;
 	}
 
 	size_t size() {
-		mtx.lock();
-		auto s = queue.size();
-		mtx.unlock();
-		return s;
+		return queue.size();
 	}
+
+	std::condition_variable queue_evt;
+	static std::condition_variable any_queue_evt;
 };
 
 struct ContextAbstract {
 	std::mutex mtx;
 };
-
-struct ContextGuard {
-	ContextGuard(ContextAbstract *_ctx) : ctx(_ctx) {
-		_ctx->mtx.lock();	
-	}
-	~ContextGuard() {
-		ctx->mtx.unlock();
-	}
-private:
-	ContextAbstract *ctx;
-};
-#define WITH_GUARD(__CTX__) auto guard = ContextGuard(__CTX__)
 
 class ECATSlave {
 	friend class ECATMaster;
@@ -65,7 +56,6 @@ public:
 	}
 
 	void set_state(ec_state state, unsigned int timeout_ms) {
-		WITH_GUARD(&slave_context);
 		if (!fsm_trans_valid(state)) {
 			Log::wrnstream() << "Illegal state transition from " << EC::ec_state_to_str(get_state()) \
 					<< " to " << EC::ec_state_to_str(state);
@@ -75,10 +65,12 @@ public:
 		slave_context.timeout = timeout_ms;
 		queue.push(Action::SetState);
 	}
+
 	void download_od() { queue.push(Action::DownloadOD); }
 	void reinit() { queue.push(Action::Reinit); }
 
 	ec_state get_state();
+	const ec_ODlistt& get_od() const { return od; }
 	bool link_up() { return !get_slaveinfo().islost; }; 
 
 private:
@@ -95,13 +87,15 @@ private:
 		Reinit
 	};
 
-	struct Context : public ContextAbstract {
+	struct Context {
+		std::mutex mtx;
 		ec_state state;
 		unsigned int timeout;
 	};
 
 	Context slave_context;
 	ActionQueue<Action> queue;
+
 	void execute_action(Action action);
 	void exhaust_queue();
 
@@ -137,10 +131,11 @@ public:
 	}
 
 	int get_expected_wc() const { return expected_wkc; }
+	bool inited() const { return is_inited; }
 
 private:
-	ParamInt cycle_time{"Cyclic task period, ns", 1000000};
-	ParamInt rx_timeout{"RX processdata timeout", 1000};
+	inline static ParamInt cycle_time{"Cyclic task period, ns", 1000};
+	inline static ParamInt rx_timeout{"RX processdata timeout", 1000};
 
 	void _scan_bus();
 	void _update_state();
@@ -155,18 +150,22 @@ private:
 	void execute_action(Action action);
 
 	// Stub
-	struct Context : public ContextAbstract {
-		bool stop = false;
+	struct Context {
+		std::mutex mtx;
+		std::atomic_bool stop{false};
 	};
 
-	static const size_t IOMAP_SIZE = 4096;
 	void iothread_func();
+	void iothread_slave_func();
 	void process_loop();
 
 	std::thread iothread;
+	std::thread slave_iothread;
 	std::thread process_thread;
+
 	Context master_context;
 	ActionQueue<Action> queue;
+	bool is_inited = false;
 
 	std::vector<std::shared_ptr<ECATSlave>> slaves;
 
@@ -181,5 +180,8 @@ using ECATMasterPtr = std::shared_ptr<ECATMaster>;
 struct BusReadError {
 	const char *circumstances;
 };
+
+template <typename T>
+std::condition_variable ActionQueue<T>::any_queue_evt;
 
 extern std::shared_ptr<ECATSlave> slave_dummy;

@@ -99,6 +99,7 @@ void SidePanel::render_main_menu() {
 		}
 		ecat_master = std::make_shared<ECATMaster>(pair.first.c_str());	
 		master_view->set_object(ecat_master);
+		while (!ecat_master->inited()) ;
 		if (autoscan.get()) ecat_master->scan_bus();
 		pair.second = false;
 	}

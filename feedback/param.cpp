@@ -5,7 +5,13 @@ ParamManager *ParamManager::singleton;
 
 void AbstractParam::render() {
 	if (!render_flag) return;
+	bool apply = false;
 	ImGui::Begin("Parameters", &render_flag, ImGuiWindowFlags_AlwaysAutoResize);
+
+	if (ImGui::Button("Apply")) {
+		apply = true;
+	}
+
 	ImGui::BeginTable("Params", 3, ImGuiTableFlags_Sortable);
 
 	ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
@@ -30,6 +36,7 @@ void AbstractParam::render() {
 			default:
 				break;
 		}
+		if (apply) param->input_enter();
 		ImGui::PopID();
 	}
 	ImGui::EndTable();

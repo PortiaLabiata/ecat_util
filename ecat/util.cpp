@@ -1,5 +1,9 @@
 #include "util.hpp"
 
+#define OTYPE_VAR 0x0007
+#define OTYPE_ARR 0x0008
+#define OTYPE_REC 0x0009
+
 namespace EC {
 
 std::string mb_to_str(uint16_t bitmask) {
@@ -52,6 +56,19 @@ const char *ec_state_to_str(ec_state state) {
 			return "Ack";
 		default:
 			return "Invalid";
+	}
+}
+
+const char *otype_to_str(uint8_t otype) {
+	switch (otype) {
+		case OTYPE_VAR:
+			return "VAR";
+		case OTYPE_ARR:
+			return "ARR";
+		case OTYPE_REC:
+			return "REC";
+		default:
+			return "None";
 	}
 }
 
